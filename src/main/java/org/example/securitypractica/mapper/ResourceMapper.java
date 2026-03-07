@@ -13,6 +13,10 @@ public class ResourceMapper {
         return new ResourceDto(PathUtils.getParentPath(relPath), PathUtils.getFileNameFromPath(relPath), size, type);
     }
 
+    public static ResourceDto mapToDto(String relPath, ResourceType type) {
+        return new ResourceDto(PathUtils.getParentPath(relPath), PathUtils.getFileNameFromPath(relPath), null, type);
+    }
+
     public static ResourceDto mapToResourceDto(Item item, Long userId) {
         String full = item.objectName();
         String rel = full.substring(PathUtils.getUserRootPath(userId).length());

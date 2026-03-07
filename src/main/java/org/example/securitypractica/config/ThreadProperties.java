@@ -11,4 +11,5 @@ import org.springframework.stereotype.Component;
 @Component
 public class ThreadProperties {
     private int threads;
+    private int maxFeatures;
 }

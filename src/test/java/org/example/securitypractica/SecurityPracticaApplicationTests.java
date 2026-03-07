@@ -13,7 +13,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.mock.web.MockMultipartFile;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.MinIOContainer;
@@ -26,7 +25,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@ActiveProfiles("test")
+//@ActiveProfiles("test")
 @SpringBootTest
 @Testcontainers
 class SecurityPracticaApplicationTests {
@@ -101,9 +100,9 @@ class SecurityPracticaApplicationTests {
 
         ResourceDto result = storageService.getResource(fileName, userId);
 
-        assertThat(result.name()).isEqualTo(fileName);
-        assertThat(result.type()).isEqualTo(ResourceType.FILE);
-        assertThat(result.size()).isEqualTo(contentBytes.length);
+        assertThat(result.getName()).isEqualTo(fileName);
+        assertThat(result.getType()).isEqualTo(ResourceType.FILE);
+        assertThat(result.getSize()).isEqualTo(contentBytes.length);
     }
 
     @Test
@@ -126,8 +125,8 @@ class SecurityPracticaApplicationTests {
 
 
         ResourceDto newFile = storageService.getResource(newName, userId);
-        assertThat(newFile.name()).isEqualTo(newName);
-        assertThat(newFile.type()).isEqualTo(ResourceType.FILE);
+        assertThat(newFile.getName()).isEqualTo(newName);
+        assertThat(newFile.getType()).isEqualTo(ResourceType.FILE);
 
         assertThatThrownBy(() ->
                 storageService.getResource(oldPath, userId)
@@ -200,8 +199,8 @@ class SecurityPracticaApplicationTests {
 
         ResourceDto result = storageService.getResource(childPath, userId);
 
-        assertThat(result.name()).isEqualTo("workr");
-        assertThat(result.type()).isEqualTo(ResourceType.DIRECTORY);
+        assertThat(result.getName()).isEqualTo("workr");
+        assertThat(result.getType()).isEqualTo(ResourceType.DIRECTORY);
     }
 
     @Test
@@ -245,7 +244,7 @@ class SecurityPracticaApplicationTests {
 
         assertThat(results).hasSize(1);
 
-        assertThat(results.get(0).name()).isEqualTo("filename.txt");
+        assertThat(results.get(0).getName()).isEqualTo("filename.txt");
     }
 
     @Test
@@ -256,7 +255,7 @@ class SecurityPracticaApplicationTests {
 
         var results = storageService.search("test", userId);
 
-        assertThat(results.get(0).name()).isEqualTo("test");
+        assertThat(results.get(0).getName()).isEqualTo("test");
 
     }
 }

@@ -6,6 +6,8 @@ import org.example.securitypractica.exception.NotFoundException;
 import org.example.securitypractica.repository.UserRepository;
 import org.springframework.stereotype.Service;
 
+import java.security.Principal;
+
 @Service
 @RequiredArgsConstructor
 public class UserService {
@@ -16,5 +18,8 @@ public class UserService {
                 .orElseThrow(() -> new NotFoundException("User not found: " + username));
     }
 
+    public Long getUserId(Principal principal) {
+        return findByUsername(principal.getName()).getId();
+    }
 
 }

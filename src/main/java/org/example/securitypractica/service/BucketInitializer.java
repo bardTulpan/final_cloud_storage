@@ -21,13 +21,13 @@ public class BucketInitializer {
     @EventListener(ApplicationReadyEvent.class)
     public void initBucket() {
         try {
-            boolean exists = minioClient.bucketExists(
+            boolean isBucketExists = minioClient.bucketExists(
                     BucketExistsArgs
                             .builder()
                             .bucket(minioProperties.getBucketName())
                             .build()
             );
-            if (!exists) {
+            if (!isBucketExists) {
                 minioClient.makeBucket(MakeBucketArgs
                         .builder()
                         .bucket(minioProperties.getBucketName())

@@ -4,6 +4,10 @@ import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.UpdateTimestamp;
+
+import java.time.Instant;
 
 @Getter
 @Setter
@@ -13,20 +17,19 @@ import lombok.Setter;
 public class User {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
-    @Column(name = "id")
     private Long id;
-    @Column(name = "username", unique = true, nullable = false, length = 50)
+    @Column(unique = true, nullable = false, length = 50)
     private String username;
-    @Column(name = "password", nullable = false, length = 200)
+    @Column(nullable = false, length = 200)
     private String password;
-    @Column(name = "role", nullable = false)
+    @Column(nullable = false)
     private String role;
-
-    public User(String role, String username, String password) {
-        this.role = role;
-        this.username = username;
-        this.password = password;
-    }
+    @Column(nullable = false, updatable = false)
+    @CreationTimestamp
+    private Instant createdAt;
+    @Column(name = "updated_at", nullable = false)
+    @UpdateTimestamp
+    private Instant updatedAt;
 
     public User(String username, String password) {
         this.username = username;

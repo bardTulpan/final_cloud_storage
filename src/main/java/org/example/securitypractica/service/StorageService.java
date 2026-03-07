@@ -1,13 +1,16 @@
 package org.example.securitypractica.service;
 
 import io.minio.Result;
+import io.minio.StatObjectResponse;
 import io.minio.messages.Item;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.example.securitypractica.config.ThreadProperties;
+import org.example.securitypractica.dto.FileUploadRequest;
 import org.example.securitypractica.dto.ResourceDto;
 import org.example.securitypractica.dto.ResourceType;
+import org.example.securitypractica.exception.AlreadyExistsException;
 import org.example.securitypractica.exception.BadRequestException;
-import org.example.securitypractica.exception.FileAlreadyExistsException;
 import org.example.securitypractica.exception.NotFoundException;
 import org.example.securitypractica.exception.StorageException;
 import org.example.securitypractica.infrastucture.MinioStorageClient;
@@ -37,27 +40,28 @@ public class StorageService {
     private final ResourceMapper resourceMapper;
     @Qualifier("storageExecutor")
     private final Executor storageExecutor;
+    private final ThreadProperties threadProperties;
 
     public ResourceDto getResource(String path, Long userId) {
-        String normalized = PathUtils.normalizePath(path);
+        String normalized = PathUtils.checkSecurity(path);
         String root = PathUtils.getUserRootPath(userId);
         String fullPath = root + normalized;
 
         if (normalized.isEmpty()) {
-            return new ResourceDto("", "root", null, ResourceType.DIRECTORY);
+            return new ResourceDto("", "root", ResourceType.DIRECTORY);
         }
 
         if (fullPath.endsWith("/")) {
-            if (minioStorageClient.exists(fullPath)) {
+            if (minioStorageClient.isResourceExists(fullPath)) {
                 return ResourceMapper.mapToDto(normalized, null, ResourceType.DIRECTORY);
             }
         } else {
-            var metadata = minioStorageClient.getMetadata(fullPath);
+            StatObjectResponse metadata = minioStorageClient.getMetadata(fullPath);
             if (metadata != null) {
                 return ResourceMapper.mapToDto(normalized, metadata.size(), ResourceType.FILE);
             }
 
-            if (minioStorageClient.exists(fullPath + "/")) {
+            if (minioStorageClient.isResourceExists(fullPath + "/")) {
                 return ResourceMapper.mapToDto(normalized + "/", null, ResourceType.DIRECTORY);
             }
         }
@@ -69,13 +73,13 @@ public class StorageService {
         String normalized = PathUtils.normalizeDirectoryPath(path);
         String fullPath = PathUtils.getUserRootPath(userId) + normalized;
 
-        if (minioStorageClient.exists(fullPath)) {
-            throw new FileAlreadyExistsException("Directory already exists");
+        if (minioStorageClient.isResourceExists(fullPath)) {
+            throw new AlreadyExistsException("Directory already exists");
         }
         validateParentExists(normalized, userId);
         minioStorageClient.createFolder(fullPath);
 
-        return ResourceMapper.mapToDto(normalized, null, ResourceType.DIRECTORY);
+        return ResourceMapper.mapToDto(normalized, ResourceType.DIRECTORY);
     }
 
 
@@ -90,19 +94,19 @@ public class StorageService {
                 .map(file -> CompletableFuture.supplyAsync(() -> {
                     try {
                         String filename = file.getOriginalFilename();
-                        PathUtils.securityCheck(filename);
+                        PathUtils.validatePathSafety(filename);
                         String fullPath = rootPath + normalizedPath + filename;
 
-                        if (minioStorageClient.exists(fullPath)) {
-                            throw new FileAlreadyExistsException("File already exists: " + filename);
+                        if (minioStorageClient.isResourceExists(fullPath)) {
+                            throw new AlreadyExistsException("File already exists: " + filename);
                         }
 
                         try (InputStream is = file.getInputStream()) {
-                            minioStorageClient.putFile(fullPath, is, file.getSize(), file.getContentType());
+                            minioStorageClient.putFile(new FileUploadRequest(fullPath, is, file.getSize(), file.getContentType()));
                         }
 
                         return ResourceMapper.mapToDto(normalizedPath + filename, file.getSize(), ResourceType.FILE);
-                    } catch (FileAlreadyExistsException e) {
+                    } catch (AlreadyExistsException e) {
                         throw e;
                     } catch (Exception e) {
                         log.error("Upload error", e);
@@ -121,12 +125,12 @@ public class StorageService {
         String normalized = PathUtils.normalizeDirectoryPath(path);
         String fullPath = PathUtils.getUserRootPath(userId) + normalized;
 
-        if (!normalized.isEmpty() && !minioStorageClient.exists(fullPath)) {
+        if (!normalized.isEmpty() && !minioStorageClient.isResourceExists(fullPath)) {
             throw new NotFoundException("Directory not found");
         }
 
         List<ResourceDto> dtos = new ArrayList<>();
-        var results = minioStorageClient.list(fullPath, false);
+        Iterable<Result<Item>> results = minioStorageClient.list(fullPath, false);
         for (Result<Item> result : results) {
             try {
                 Item item = result.get();
@@ -142,43 +146,62 @@ public class StorageService {
 
     public void deleteResource(String path, Long userId) {
         log.warn("User {} is deleting resource: {}", userId, path);
-        String normalized = PathUtils.normalizePath(path);
+
+        String normalized = PathUtils.checkSecurity(path);
         String fullPath = PathUtils.getUserRootPath(userId) + normalized;
 
-        if (!minioStorageClient.exists(fullPath)) throw new NotFoundException("Not found");
+        if (!minioStorageClient.isResourceExists(fullPath)) {
+            throw new NotFoundException("Not found");
+        }
 
         if (fullPath.endsWith("/")) {
-            var items = minioStorageClient.list(fullPath, true);
-            List<CompletableFuture<Void>> futures = new ArrayList<>();
+
+            Iterable<Result<Item>> items = minioStorageClient.list(fullPath, true);
+            List<CompletableFuture<Void>> futures = new ArrayList<>(threadProperties.getMaxFeatures());
 
             for (Result<Item> result : items) {
-                futures.add(CompletableFuture.runAsync(() -> {
-                    try {
-                        String objectName = result.get().objectName();
-                        minioStorageClient.delete(objectName);
-                    } catch (Exception e) {
-                        throw new RuntimeException("Failed to delete: " + e.getMessage(), e);
+                try {
+                    String objectName = result.get().objectName();
+
+                    futures.add(CompletableFuture.runAsync(() -> {
+                        try {
+                            minioStorageClient.delete(objectName);
+                        } catch (Exception e) {
+                            throw new RuntimeException("Failed to delete: " + objectName, e);
+                        }
+                    }, storageExecutor));
+
+                    if (futures.size() >= threadProperties.getMaxFeatures()) {
+                        waitBatch(futures);
+                        futures.clear();
                     }
-                }, storageExecutor));
+
+                } catch (Exception e) {
+                    throw new StorageException("Failed to process item", e);
+                }
             }
 
-            try {
-                CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
-            } catch (CompletionException e) {
-                throw new StorageException("Partial delete failure", (Exception) e.getCause());
-            }
+            waitBatch(futures);
         }
 
         minioStorageClient.delete(fullPath);
     }
 
-    public void move(String from, String to, Long userId) {
-        String root = PathUtils.getUserRootPath(userId);
-        String fullFrom = root + PathUtils.normalizePath(from);
-        String fullTo = root + PathUtils.normalizePath(to);
+    private void waitBatch(List<CompletableFuture<Void>> futures) {
+        try {
+            CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).join();
+        } catch (CompletionException e) {
+            throw new StorageException("Partial delete failure", (Exception) e.getCause());
+        }
+    }
 
-        if (!minioStorageClient.exists(fullFrom)) throw new NotFoundException("Source not found");
-        if (minioStorageClient.exists(fullTo)) throw new FileAlreadyExistsException("Target already exists");
+    public ResourceDto move(String from, String to, Long userId) {
+        String root = PathUtils.getUserRootPath(userId);
+        String fullFrom = root + PathUtils.checkSecurity(from);
+        String fullTo = root + PathUtils.checkSecurity(to);
+
+        if (!minioStorageClient.isResourceExists(fullFrom)) throw new NotFoundException("Source not found");
+        if (minioStorageClient.isResourceExists(fullTo)) throw new AlreadyExistsException("Target already exists");
 
         boolean isDirectory = fullFrom.endsWith("/");
 
@@ -189,10 +212,12 @@ public class StorageService {
             minioStorageClient.delete(fullFrom);
         }
 
+        return getResource(to, userId);
+
     }
 
     public void moveDirectory(String fullFrom, String fullTo) {
-        var items = minioStorageClient.list(fullFrom, true);
+        Iterable<Result<Item>> items = minioStorageClient.list(fullFrom, true);
         List<CompletableFuture<Void>> futures = new ArrayList<>();
 
         for (Result<Item> result : items) {
@@ -207,12 +232,7 @@ public class StorageService {
                 }
             }, storageExecutor));
         }
-        try {
-            CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
-        } catch (CompletionException e) {
-            throw new StorageException("Partial copy failure", (Exception) e.getCause());
-        }
-
+        waitBatch(futures);
     }
 
     public List<ResourceDto> search(String query, Long userId) {
@@ -246,7 +266,7 @@ public class StorageService {
     }
 
     public void downloadResource(String path, Long userId, OutputStream outputStream) {
-        String fullPath = PathUtils.getUserRootPath(userId) + PathUtils.normalizePath(path);
+        String fullPath = PathUtils.getUserRootPath(userId) + PathUtils.checkSecurity(path);
         if (fullPath.endsWith("/")) {
             zipService.archiveFolder(fullPath, outputStream);
         } else {
@@ -259,7 +279,7 @@ public class StorageService {
     }
 
     public void checkResourceExists(String path, Long userId) {
-        if (!minioStorageClient.exists(PathUtils.getUserRootPath(userId) + PathUtils.normalizePath(path))) {
+        if (!minioStorageClient.isResourceExists(PathUtils.getUserRootPath(userId) + PathUtils.checkSecurity(path))) {
             throw new NotFoundException("Resource not found");
         }
     }
@@ -267,7 +287,7 @@ public class StorageService {
 
     private void validateParentExists(String path, Long userId) {
         String parent = PathUtils.getParentPath(path);
-        if (!parent.isEmpty() && !minioStorageClient.exists(PathUtils.getUserRootPath(userId) + parent)) {
+        if (!parent.isEmpty() && !minioStorageClient.isResourceExists(PathUtils.getUserRootPath(userId) + parent)) {
             throw new NotFoundException("Parent not found");
         }
     }

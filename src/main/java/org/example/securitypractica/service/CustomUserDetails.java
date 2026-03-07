@@ -1,11 +1,9 @@
 package org.example.securitypractica.service;
 
-import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.Setter;
+import org.example.securitypractica.entity.Role;
 import org.example.securitypractica.entity.User;
-import org.springframework.security.core.GrantedAuthority;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 
 import java.io.Serializable;
@@ -14,11 +12,10 @@ import java.util.Collections;
 
 @Getter
 @Setter
-@AllArgsConstructor
 public class CustomUserDetails implements UserDetails, Serializable {
     private static final long serialVersionUID = 1L;
     private final String password;
-    private final Collection<? extends GrantedAuthority> authorities;
+    private final Collection<Role> authorities;
     private Long id;
     private String username;
 
@@ -26,11 +23,11 @@ public class CustomUserDetails implements UserDetails, Serializable {
         this.id = user.getId();
         this.username = user.getUsername();
         this.password = user.getPassword();
-        this.authorities = Collections.singletonList(new SimpleGrantedAuthority(user.getRole()));
+        this.authorities = Collections.singletonList(new Role(user.getRole()));
     }
 
     @Override
-    public Collection<? extends GrantedAuthority> getAuthorities() {
+    public Collection<Role> getAuthorities() {
         return authorities;
     }
 
