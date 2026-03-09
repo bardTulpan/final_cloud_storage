@@ -82,43 +82,73 @@ public class StorageService {
         return ResourceMapper.mapToDto(normalized, ResourceType.DIRECTORY);
     }
 
-
     public List<ResourceDto> uploadFiles(String path, List<MultipartFile> files, Long userId) {
-
         String normalizedPath = PathUtils.normalizeDirectoryPath(path);
         validateParentExists(normalizedPath, userId);
         String rootPath = PathUtils.getUserRootPath(userId);
 
-        List<CompletableFuture<ResourceDto>> futures = files.stream()
-                .filter(file -> file.getOriginalFilename() != null && !file.getOriginalFilename().isBlank())
-                .map(file -> CompletableFuture.supplyAsync(() -> {
-                    try {
-                        String filename = file.getOriginalFilename();
-                        PathUtils.validatePathSafety(filename);
-                        String fullPath = rootPath + normalizedPath + filename;
+        List<ResourceDto> totalResults = new ArrayList<>();
 
-                        if (minioStorageClient.isResourceExists(fullPath)) {
-                            throw new AlreadyExistsException("File already exists: " + filename);
-                        }
+        int batchSize = threadProperties.getMaxFeatures();
 
-                        try (InputStream is = file.getInputStream()) {
-                            minioStorageClient.putFile(new FileUploadRequest(fullPath, is, file.getSize(), file.getContentType()));
-                        }
+        for (int i = 0; i < files.size(); i += batchSize) {
+            List<MultipartFile> batch = files.subList(i, Math.min(i + batchSize, files.size()));
+            List<CompletableFuture<ResourceDto>> futures = new ArrayList<>();
 
-                        return ResourceMapper.mapToDto(normalizedPath + filename, file.getSize(), ResourceType.FILE);
-                    } catch (AlreadyExistsException e) {
-                        throw e;
-                    } catch (Exception e) {
-                        log.error("Upload error", e);
-                        throw new StorageException("Failed to upload file", e);
-                    }
-                }, storageExecutor))
-                .toList();
+            for (MultipartFile file : batch) {
+                if (file.getOriginalFilename() == null || file.getOriginalFilename().isBlank()) continue;
 
+                futures.add(CompletableFuture.supplyAsync(() -> {
+                            return uploadSingleFile(file, rootPath, normalizedPath);
+                        }, storageExecutor)
+                        .handle((dto, ex) -> {
+                            if (ex != null) {
+                                log.error("Failed to upload file: {}", file.getOriginalFilename(), ex);
+                                throw new StorageException("Failed to upload file", (Exception) ex);
+                            }
+                            return dto;
+                        }));
+            }
 
-        return futures.stream()
-                .map(CompletableFuture::join)
-                .collect(Collectors.toList());
+            CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).join();
+            for (CompletableFuture<ResourceDto> future : futures) {
+                ResourceDto res = future.join();
+                if (res != null) totalResults.add(res);
+            }
+
+            futures.clear();
+        }
+
+        return totalResults;
+    }
+
+    private ResourceDto uploadSingleFile(MultipartFile file, String rootPath, String normalizedPath) {
+        try {
+            String filename = file.getOriginalFilename();
+            PathUtils.validatePathSafety(filename);
+            String fullPath = rootPath + normalizedPath + filename;
+
+            if (minioStorageClient.isResourceExists(fullPath)) {
+                throw new AlreadyExistsException("File already exists: " + filename);
+            }
+
+            try (InputStream is = file.getInputStream()) {
+                minioStorageClient.putFile(new FileUploadRequest(
+                        fullPath,
+                        is,
+                        file.getSize(),
+                        file.getContentType()
+                ));
+            }
+
+            return ResourceMapper.mapToDto(normalizedPath + filename, file.getSize(), ResourceType.FILE);
+
+        } catch (AlreadyExistsException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("Error during single file upload: {}", file.getOriginalFilename(), e);
+            throw new StorageException("Failed to upload file", e);
+        }
     }
 
     public List<ResourceDto> listItems(String path, Long userId) {
@@ -236,10 +266,6 @@ public class StorageService {
     }
 
     public List<ResourceDto> search(String query, Long userId) {
-        if (query == null || query.isBlank()) {
-            throw new BadRequestException("Empty query");
-        }
-
         String root = PathUtils.getUserRootPath(userId);
         String lowerQuery = query.toLowerCase();
 

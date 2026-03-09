@@ -9,7 +9,7 @@ import lombok.Setter;
 @Setter
 public class RegistrationDto {
     @NotBlank(message = "Имя пользователя обязательно для заполнения")
-    @Size(min = 6, max = 20, message = "Имя пользователя должно содержать от 6 до 20 символов")
+    @Size(min = 3, max = 20, message = "Имя пользователя должно содержать от 6 до 20 символов")
     private String username;
 
     @NotBlank(message = "Пароль не может быть пустым")

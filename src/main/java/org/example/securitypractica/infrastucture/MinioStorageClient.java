@@ -8,6 +8,7 @@ import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.example.securitypractica.config.MinioProperties;
 import org.example.securitypractica.dto.FileUploadRequest;
+import org.example.securitypractica.entity.MinioErrorCode;
 import org.example.securitypractica.exception.StorageException;
 import org.springframework.stereotype.Repository;
 
@@ -34,8 +35,9 @@ public class MinioStorageClient {
             log.debug("Resource exists: {}", path);
             return true;
         } catch (ErrorResponseException e) {
-            if ("NoSuchKey".equals(e.errorResponse().code())) {
-                log.debug("Resource does not exist: {}", path);
+            MinioErrorCode errorCode = MinioErrorCode.fromCode(e.errorResponse().code());
+
+            if (errorCode == MinioErrorCode.NO_SUCH_KEY) {
                 return false;
             }
             log.error("MinIO stat error for path: {}", path, e);
