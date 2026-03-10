@@ -1,0 +1,15 @@
+spring:
+  datasource:
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+  session:
+    store-type: none
+
+minio:
+  bucket-name: test-bucket
+
+app:
+  urls:
+    permit-all: /api/auth/sign-up,/api/auth/sign-in,/error,/v3/api-docs/**,/swagger-ui/**,/swagger-ui.html
